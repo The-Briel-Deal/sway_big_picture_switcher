@@ -54,6 +54,11 @@ check "unit was not started" bash -c '! grep -q systemctl "$CALLS"'
 kill "$(cat "$HOME/.steam/steam.pid")"; sleep 0.3
 
 : >"$CALLS"
+bin/steamos-session-select plasma
+check "Switch to Desktop stops the unit without waiting" \
+    test "$(cat "$CALLS")" == "systemctl --no-ask-password --no-block stop sway-bigpicture.service"
+
+: >"$CALLS"
 bin/sway-bigpicture run >"$tmp/log" 2>&1 & runner=$!
 for _ in {1..50}; do grep -q steam-start "$CALLS" && break; sleep 0.2; done
 check "gamescope launches Steam" grep -q "steam-start -steamos3" "$CALLS"
