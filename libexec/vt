@@ -1,0 +1,20 @@
+#!/bin/bash
+# Runs as root from sway-bigpicture.service to move between virtual terminals.
+set -u
+
+state=/run/sway-bigpicture.return-vt
+active=$(cat /sys/class/tty/tty0/active)
+active=${active#tty}
+
+case ${1:-} in
+    enter)
+        [[ $active == "$2" ]] || echo "$active" >"$state"
+        timeout 10 chvt "$2"
+        ;;
+    leave)
+        # If the user already switched away by hand, leave them where they are.
+        [[ $active == "$2" ]] || exit 0
+        timeout 10 chvt "$(cat "$state" 2>/dev/null || echo 2)"
+        ;;
+    *) exit 2 ;;
+esac

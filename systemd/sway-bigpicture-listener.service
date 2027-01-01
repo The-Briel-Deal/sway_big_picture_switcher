@@ -1,0 +1,10 @@
+[Unit]
+Description=Controller shortcuts for switching between sway and Big Picture
+
+[Service]
+ExecStart=/usr/local/libexec/sway-bigpicture/listener
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

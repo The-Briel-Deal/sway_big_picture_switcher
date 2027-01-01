@@ -1,0 +1,9 @@
+// Let @USER@ start and stop only the Big Picture unit without a password.
+polkit.addRule(function (action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") == "sway-bigpicture.service" &&
+        ["start", "stop"].indexOf(action.lookup("verb")) >= 0 &&
+        subject.user == "@USER@") {
+        return polkit.Result.YES;
+    }
+});

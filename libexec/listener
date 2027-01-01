@@ -1,0 +1,135 @@
+#!/usr/bin/python3
+"""Watch game controllers and switch sessions when a button chord is held.
+
+Start+Select+South (A / Cross)  -> sway
+Start+Select+East  (B / Circle) -> Steam Big Picture
+"""
+
+import os
+import selectors
+import subprocess
+import sys
+import time
+
+import evdev
+from evdev import ecodes as e
+
+HOLD_SECONDS = 0.5
+RESCAN_SECONDS = 2.0
+SWITCHER = os.environ.get("SWAY_BIGPICTURE", "/usr/local/bin/sway-bigpicture")
+
+MODIFIERS = {e.BTN_START, e.BTN_SELECT}
+TARGETS = {e.BTN_SOUTH: "desktop", e.BTN_EAST: "gaming"}
+WATCHED = MODIFIERS | set(TARGETS)
+
+
+def log(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+def chord(pressed):
+    """Return the mode for the pressed buttons, or None."""
+    if not MODIFIERS <= pressed:
+        return None
+    targets = pressed & set(TARGETS)
+    return TARGETS[targets.pop()] if len(targets) == 1 else None
+
+
+class Pad:
+    def __init__(self, device):
+        self.device = device
+        self.pressed = set()
+        self.mode = None
+        self.since = 0.0
+        self.fired = False
+        self.sync()
+
+    def sync(self):
+        self.pressed = set(self.device.active_keys()) & WATCHED
+        self.update()
+
+    def update(self):
+        mode = chord(self.pressed)
+        if mode != self.mode:
+            self.mode, self.since, self.fired = mode, time.monotonic(), False
+
+    def read(self):
+        for event in self.device.read():
+            if event.type == e.EV_SYN and event.code == e.SYN_DROPPED:
+                self.sync()
+            elif event.type == e.EV_KEY and event.code in WATCHED:
+                (self.pressed.add if event.value else self.pressed.discard)(event.code)
+                self.update()
+
+    def remaining(self):
+        """Seconds until the held chord fires, or None if none is pending."""
+        if self.mode is None or self.fired:
+            return None
+        return max(0.0, self.since + HOLD_SECONDS - time.monotonic())
+
+
+class Listener:
+    def __init__(self):
+        self.selector = selectors.DefaultSelector()
+        self.pads = {}
+        self.ignored = set()
+        self.switch = None
+
+    def rescan(self):
+        paths = set(evdev.list_devices())
+        self.ignored &= paths
+        for path in paths - self.pads.keys() - self.ignored:
+            try:
+                device = evdev.InputDevice(path)
+                keys = device.capabilities().get(e.EV_KEY, [])
+                if not WATCHED <= set(keys):
+                    device.close()
+                    self.ignored.add(path)
+                    continue
+                pad = Pad(device)
+            except OSError:
+                continue  # Unplugged, or udev has not set permissions yet.
+            self.pads[path] = pad
+            self.selector.register(device, selectors.EVENT_READ, pad)
+            log(f"watching {device.name} ({path})")
+
+    def drop(self, pad):
+        log(f"lost {pad.device.name} ({pad.device.path})")
+        self.selector.unregister(pad.device)
+        del self.pads[pad.device.path]
+        pad.device.close()
+
+    def fire(self, pad):
+        pad.fired = True
+        if self.switch is not None and self.switch.poll() is None:
+            log(f"ignoring {pad.mode}: a switch is already in progress")
+            return
+        log(f"switching to {pad.mode}")
+        self.switch = subprocess.Popen([SWITCHER, pad.mode])
+
+    def run(self):
+        next_scan = 0.0
+        while True:
+            now = time.monotonic()
+            if now >= next_scan:
+                self.rescan()
+                next_scan = now + RESCAN_SECONDS
+            waits = [p.remaining() for p in self.pads.values()]
+            timeout = min([next_scan - now, *(w for w in waits if w is not None)])
+            for key, _ in self.selector.select(max(0.0, timeout)):
+                try:
+                    key.data.read()
+                except BlockingIOError:
+                    pass
+                except OSError:
+                    self.drop(key.data)
+            for pad in self.pads.values():
+                if pad.remaining() == 0.0:
+                    self.fire(pad)
+
+
+if __name__ == "__main__":
+    try:
+        Listener().run()
+    except KeyboardInterrupt:
+        pass

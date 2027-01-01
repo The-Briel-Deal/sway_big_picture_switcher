@@ -1,0 +1,111 @@
+#!/bin/bash
+# Switch between sway and an embedded (DRM) gamescope Steam session.
+set -u
+
+UNIT=sway-bigpicture.service
+STEAM_QUIT_TIMEOUT=${STEAM_QUIT_TIMEOUT:-20}
+
+log() { echo "sway-bigpicture: $*" >&2; }
+
+fail() {
+    log "$*"
+    timeout 2 notify-send -u critical "Big Picture" "$*" 2>/dev/null
+    exit 1
+}
+
+steam_running() {
+    local pid
+    pid=$(cat "$HOME/.steam/steam.pid" 2>/dev/null) || return 1
+    [[ $pid =~ ^[0-9]+$ && $(cat "/proc/$pid/comm" 2>/dev/null) == steam ]]
+}
+
+# wait_until SECONDS COMMAND...: poll until COMMAND succeeds.
+wait_until() {
+    local deadline=$((SECONDS + $1))
+    shift
+    until "$@"; do
+        ((SECONDS < deadline)) || return 1
+        sleep 0.2
+    done
+}
+
+steam_stopped() { ! steam_running; }
+
+quit_steam() {
+    steam_running || return 0
+    log "asking Steam to quit"
+    steam -shutdown >/dev/null 2>&1 &
+    wait_until "$STEAM_QUIT_TIMEOUT" steam_stopped
+}
+
+gaming() {
+    systemctl is-active --quiet "$UNIT" && return 0
+    # Steam is single-instance: a copy left in sway would swallow the new launch.
+    quit_steam || fail "Steam is still running in sway; close it and try again."
+    systemctl --no-ask-password start "$UNIT" || fail "Could not start $UNIT"
+}
+
+desktop() {
+    # Stopping the unit returns to sway's VT (see ExecStopPost).
+    systemctl --no-ask-password stop "$UNIT"
+}
+
+# Everything below runs inside the unit's own login session.
+
+compositor=
+
+compositor_gone() { ! kill -0 "$compositor" 2>/dev/null; }
+
+stop_compositor() {
+    trap '' TERM INT
+    quit_steam || log "Steam did not quit in time"
+    wait_until 3 compositor_gone && return
+    kill -TERM "$compositor" 2>/dev/null
+    wait_until 5 compositor_gone && return
+    log "gamescope is stuck, killing it"
+    kill -KILL "$compositor" 2>/dev/null
+}
+
+# logind moves us into a session scope that systemd does not clean up when the
+# unit stops, so sweep up leftovers that would block the next Steam launch.
+kill_leftovers() {
+    local cgroup pid
+    cgroup=$(cut -d: -f3- /proc/self/cgroup)
+    [[ -n ${BIGPICTURE_VT:-} && ${XDG_VTNR:-} == "$BIGPICTURE_VT" &&
+        $cgroup == */session-"${XDG_SESSION_ID:-none}".scope ]] || return 0
+    while read -r pid; do
+        [[ $pid == "$$" ]] || kill -KILL "$pid" 2>/dev/null
+    done <"/sys/fs/cgroup$cgroup/cgroup.procs"
+}
+
+run() {
+    local OUTPUTS="" GAMESCOPE_ARGS=() CLIENT=(steam -steamos3) rc=0
+    local config=${XDG_CONFIG_HOME:-$HOME/.config}/sway-bigpicture/config.sh
+    # shellcheck source=/dev/null
+    source "$config" || { log "cannot load $config"; exit 1; }
+    [[ -z $OUTPUTS ]] || GAMESCOPE_ARGS+=(--prefer-output "$OUTPUTS")
+
+    # Make sure gamescope drives the display itself instead of nesting.
+    unset WAYLAND_DISPLAY DISPLAY SWAYSOCK
+
+    trap stop_compositor TERM INT
+    gamescope "${GAMESCOPE_ARGS[@]}" -- "${CLIENT[@]}" &
+    compositor=$!
+    # `wait` returns early when the trap fires, so repeat until it is gone.
+    while ! compositor_gone; do
+        wait "$compositor"
+        rc=$?
+    done
+    log "gamescope exited (status $rc)"
+    kill_leftovers
+    exit "$rc"
+}
+
+case ${1:-} in
+    gaming | desktop | run) "$1" ;;
+    status) systemctl is-active --quiet "$UNIT" && echo gaming || echo desktop ;;
+    *)
+        echo "usage: ${0##*/} gaming|desktop|status" >&2
+        exit 2
+        ;;
+esac
