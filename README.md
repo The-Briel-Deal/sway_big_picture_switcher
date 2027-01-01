@@ -8,7 +8,8 @@ Switch between sway and Steam Big Picture on embedded gamescope from a controlle
 | Start + Select + A (Cross) | Back to sway |
 
 On DualSense, Start is Options and Select is Create. The same switches are
-available as `sway-bigpicture gaming` and `sway-bigpicture desktop`.
+available as `sway-bigpicture gaming` and `sway-bigpicture desktop`, and Steam's
+Power > Switch to Desktop also returns to sway.
 
 ## Install
 
@@ -29,6 +30,8 @@ Settings (display, resolution, gamescope flags) are in
   it has not quit after 20 seconds the switch is cancelled.
 - Switching back quits Steam, **including any running game**, then returns to sway's
   VT. The same happens if gamescope crashes or you exit Steam from its menu.
+- Steam's Switch to Desktop runs `steamos-session-select`, a SteamOS command that
+  this project provides in `/usr/local/bin`.
 - A polkit rule lets your user start and stop that one unit without a password.
 
 ## Troubleshooting

@@ -19,7 +19,7 @@ if [[ ${1:-} == --uninstall ]]; then
     systemctl --user daemon-reload
     sudo systemctl stop sway-bigpicture.service || true
     sudo rm -rf "$libexec"
-    sudo rm -f /usr/local/bin/sway-bigpicture "$unit" "$rule"
+    sudo rm -f /usr/local/bin/{sway-bigpicture,steamos-session-select} "$unit" "$rule"
     sudo systemctl daemon-reload
     echo "Uninstalled. Your settings are still in $config"
     exit 0
@@ -29,7 +29,7 @@ fi
 
 render() { sed -e "s/@USER@/$user/g" -e "s/@VT@/$VT/g" "$1"; }
 
-sudo install -Dm755 bin/sway-bigpicture /usr/local/bin/sway-bigpicture
+sudo install -Dm755 -t /usr/local/bin bin/sway-bigpicture bin/steamos-session-select
 sudo install -Dm755 -t "$libexec" libexec/vt libexec/listener
 render systemd/sway-bigpicture.service.in | sudo install -Dm644 /dev/stdin "$unit"
 render polkit/49-sway-bigpicture.rules.in | sudo install -m644 /dev/stdin "$rule"

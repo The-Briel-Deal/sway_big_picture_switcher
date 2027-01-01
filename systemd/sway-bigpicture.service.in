@@ -30,5 +30,7 @@ ExecStart=/usr/local/bin/sway-bigpicture run
 ExecStopPost=+/usr/local/libexec/sway-bigpicture/vt leave @VT@
 
 KillMode=mixed
+# gamescope reports 143 (SIGTERM) when stopped normally.
+SuccessExitStatus=143
 TimeoutStopSec=45
 Restart=no

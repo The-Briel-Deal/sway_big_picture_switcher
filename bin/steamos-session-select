@@ -1,0 +1,7 @@
+#!/bin/sh
+# Steam's "Switch to Desktop" runs `steamos-session-select plasma`.
+# Steam waits for this to return, so it must not wait for Steam to quit.
+case ${1:-} in
+    gamescope) exec /usr/local/bin/sway-bigpicture gaming ;;
+    *) exec systemctl --no-ask-password --no-block stop sway-bigpicture.service ;;
+esac
